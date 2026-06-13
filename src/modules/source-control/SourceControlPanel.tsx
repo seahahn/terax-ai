@@ -43,6 +43,7 @@ import {
   revealInFinder,
 } from "@/modules/explorer/lib/contextActions";
 import { fileIconUrl } from "@/modules/explorer/lib/iconResolver";
+import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   COMPACT_CONTENT,
   COMPACT_ITEM,
@@ -350,6 +351,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
   onNavigateToPath,
 }: Props) {
   const scm = useSourceControlPanel(open, sourceControl, onOpenDiff);
+  const sidebarPosition = usePreferencesStore((s) => s.sidebarPosition);
   const refreshAnimationRef = useRef<number | null>(null);
   const [refreshAnimating, setRefreshAnimating] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -819,7 +821,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
                       </button>
                     </TooltipTrigger>
                     <TooltipContent
-                      side="left"
+                      side={sidebarPosition === "right" ? "right" : "left"}
                       className={cn(
                         SOURCE_CONTROL_TOOLTIP_CLASS,
                         "text-[10.5px]",

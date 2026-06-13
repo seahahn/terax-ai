@@ -5,6 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -15,14 +16,20 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { usePreferencesStore } from "@/modules/settings/preferences";
-import type { ThemePref } from "@/modules/settings/store";
+import type { SidebarPosition, ThemePref } from "@/modules/settings/store";
 import {
+  AUTO_SAVE_DELAY_MAX,
+  AUTO_SAVE_DELAY_MIN,
   setAgentNotifications,
   setAutostart,
   setDefaultWorkspaceEnv,
+  setEditorAutoSave,
+  setEditorAutoSaveDelay,
+  setEditorWordWrap,
   setExplorerGitDecorations,
   setRestoreWindowState,
   setShowHidden,
+  setSidebarPosition,
   setTerminalCursorBlink,
   setTerminalFontFamily,
   setTerminalFontSize,
@@ -31,6 +38,7 @@ import {
   setTerminalScrollback,
   setTerminalShell,
   setTerminalWebglEnabled,
+  setVimMode,
   setZoomLevel,
   TERMINAL_FONT_SIZES,
   TERMINAL_SCROLLBACK_PRESETS,
@@ -98,6 +106,11 @@ export function GeneralSection() {
   const terminalScrollback = usePreferencesStore((s) => s.terminalScrollback);
   const zoomLevel = usePreferencesStore((s) => s.zoomLevel);
   const agentNotifications = usePreferencesStore((s) => s.agentNotifications);
+  const sidebarPosition = usePreferencesStore((s) => s.sidebarPosition);
+  const vimMode = usePreferencesStore((s) => s.vimMode);
+  const editorWordWrap = usePreferencesStore((s) => s.editorWordWrap);
+  const editorAutoSave = usePreferencesStore((s) => s.editorAutoSave);
+  const editorAutoSaveDelay = usePreferencesStore((s) => s.editorAutoSaveDelay);
 
   useEffect(() => {
     let alive = true;
@@ -185,6 +198,53 @@ export function GeneralSection() {
             onValueChange={(v) => void setZoomLevel(v[0] ?? 1)}
           />
         </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label>Layout</Label>
+        <SettingRow
+          title="Sidebar position"
+          description="Dock the file explorer and source control panel to the left or right edge of the window."
+        >
+          <SidebarPositionToggle value={sidebarPosition} />
+        </SettingRow>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label>Editor</Label>
+        <SettingRow
+          title="Vim mode"
+          description="Enable Vim keybindings in the code editor."
+        >
+          <Switch
+            checked={vimMode}
+            onCheckedChange={(v) => void setVimMode(v)}
+          />
+        </SettingRow>
+        <SettingRow
+          title="Word wrap"
+          description="Wrap long lines instead of scrolling horizontally."
+        >
+          <Switch
+            checked={editorWordWrap}
+            onCheckedChange={(v) => void setEditorWordWrap(v)}
+          />
+        </SettingRow>
+        <SettingRow
+          title="Auto save"
+          description="Automatically save files after a delay when changes are detected."
+        >
+          <Switch
+            checked={editorAutoSave}
+            onCheckedChange={(v) => void setEditorAutoSave(v)}
+          />
+        </SettingRow>
+        {editorAutoSave && (
+          <AutoSaveDelayInput
+            value={editorAutoSaveDelay}
+            onChange={(v) => void setEditorAutoSaveDelay(v)}
+          />
+        )}
       </div>
 
       <div className="flex flex-col gap-2">
@@ -513,5 +573,92 @@ function FontFamilyInput({
         className="h-8 w-48 rounded-md border border-border bg-background px-2.5 text-[12px] outline-none focus:border-foreground/40"
       />
     </SettingRow>
+  );
+}
+
+const AUTO_SAVE_STEP = 100;
+
+function AutoSaveDelayInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const n = Number(draft);
+    if (!Number.isFinite(n)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(
+      AUTO_SAVE_DELAY_MAX,
+      Math.max(AUTO_SAVE_DELAY_MIN, Math.round(n)),
+    );
+    setDraft(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  };
+
+  return (
+    <SettingRow
+      title="Auto save delay"
+      description="Delay before unsaved changes are saved automatically."
+    >
+      <div className="flex items-center gap-2">
+        <Input
+          type="number"
+          min={AUTO_SAVE_DELAY_MIN}
+          max={AUTO_SAVE_DELAY_MAX}
+          step={AUTO_SAVE_STEP}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.currentTarget.blur();
+            }
+          }}
+          className="h-8 w-20 rounded-md border border-border bg-background px-2.5 text-right text-[12px] md:text-[12px] tabular-nums outline-none focus:border-foreground/40 focus-visible:ring-0 focus-visible:border-foreground/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+        />
+        <span className="text-[11px] text-muted-foreground">ms</span>
+      </div>
+    </SettingRow>
+  );
+}
+
+function SidebarPositionToggle({ value }: { value: SidebarPosition }) {
+  const options: { id: SidebarPosition; label: string }[] = [
+    { id: "left", label: "Left" },
+    { id: "right", label: "Right" },
+  ];
+  return (
+    <div className="inline-flex overflow-hidden rounded-md border border-border/60">
+      {options.map((o, i) => {
+        const active = value === o.id;
+        return (
+          <button
+            key={o.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => void setSidebarPosition(o.id)}
+            className={cn(
+              "h-7 px-3 text-[11.5px] transition-colors",
+              i > 0 && "border-l border-border/60",
+              active
+                ? "bg-foreground/10 text-foreground"
+                : "bg-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
