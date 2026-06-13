@@ -35,6 +35,20 @@ pub async fn git_resolve_repo(
 }
 
 #[tauri::command]
+pub async fn git_discover_repos(
+    root: String,
+    max_depth: u32,
+    workspace: Option<WorkspaceEnv>,
+    app: AppHandle,
+) -> Result<Vec<GitRepoInfo>, String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    blocking(app, move |r| {
+        operations::discover_repos(r, &root, max_depth, &workspace).map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn git_panel_snapshot(
     cwd: String,
     workspace: Option<WorkspaceEnv>,

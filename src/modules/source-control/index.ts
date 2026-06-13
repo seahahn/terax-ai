@@ -5,3 +5,8 @@ export {
   type SourceControlSummary,
 } from "./useSourceControl";
 export { useSourceControlContext } from "./useSourceControlContext";
+export {
+  useMultiSourceControl,
+  type MultiSourceControl,
+  type MultiSourceControlRepo,
+} from "./useMultiSourceControl";

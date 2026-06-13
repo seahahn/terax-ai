@@ -20,6 +20,7 @@ import type { SidebarPosition, ThemePref } from "@/modules/settings/store";
 import {
   AUTO_SAVE_DELAY_MAX,
   AUTO_SAVE_DELAY_MIN,
+  SCM_SCAN_MAX_DEPTH_PRESETS,
   setAgentNotifications,
   setAutostart,
   setDefaultWorkspaceEnv,
@@ -28,6 +29,8 @@ import {
   setEditorWordWrap,
   setExplorerGitDecorations,
   setRestoreWindowState,
+  setScmDetectNestedRepositories,
+  setScmRepositoryScanMaxDepth,
   setShowHidden,
   setSidebarPosition,
   setTerminalCursorBlink,
@@ -88,6 +91,12 @@ export function GeneralSection() {
   const showHidden = usePreferencesStore((s) => s.showHidden);
   const explorerGitDecorations = usePreferencesStore(
     (s) => s.explorerGitDecorations,
+  );
+  const scmDetectNestedRepositories = usePreferencesStore(
+    (s) => s.scmDetectNestedRepositories,
+  );
+  const scmRepositoryScanMaxDepth = usePreferencesStore(
+    (s) => s.scmRepositoryScanMaxDepth,
   );
   const terminalWebglEnabled = usePreferencesStore(
     (s) => s.terminalWebglEnabled,
@@ -267,6 +276,49 @@ export function GeneralSection() {
             onCheckedChange={(v) => void setExplorerGitDecorations(v)}
           />
         </SettingRow>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label>Source control</Label>
+        <SettingRow
+          title="Detect nested repositories"
+          description="Show every Git repository found beneath the opened folder, each in its own section. Turn off to only show the repository enclosing the opened folder."
+        >
+          <Switch
+            checked={scmDetectNestedRepositories}
+            onCheckedChange={(v) => void setScmDetectNestedRepositories(v)}
+          />
+        </SettingRow>
+        {scmDetectNestedRepositories && (
+          <SettingRow
+            title="Repository scan depth"
+            description="How many folder levels beneath the opened folder to search for nested repositories. 0 scans only the opened folder."
+          >
+            <Select
+              value={String(scmRepositoryScanMaxDepth)}
+              onValueChange={(v) =>
+                void setScmRepositoryScanMaxDepth(Number(v))
+              }
+            >
+              <SelectTrigger size="sm" className="h-8 w-28 text-[12px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {SCM_SCAN_MAX_DEPTH_PRESETS.map((depth) => (
+                  <SelectItem
+                    key={depth}
+                    value={String(depth)}
+                    className="text-[12px]"
+                  >
+                    {depth === 0
+                      ? "0 (folder only)"
+                      : `${depth} ${depth === 1 ? "level" : "levels"}`}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingRow>
+        )}
       </div>
 
       <div className="flex flex-col gap-2">

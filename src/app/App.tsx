@@ -616,8 +616,12 @@ export default function App() {
     activeTab?.kind === "editor" || activeTab?.kind === "markdown"
       ? activeTab.path
       : null;
-  const { sourceControl, toggleSourceControl, openGitGraphFromContext } =
-    useSourceControlContext({
+  const {
+    sourceControl,
+    multiSourceControl,
+    toggleSourceControl,
+    openGitGraphFromContext,
+  } = useSourceControlContext({
       activeTab,
       tabs,
       activeTerminalLeafCwd,
@@ -1192,6 +1196,7 @@ export default function App() {
                           <SourceControlPanel
                             open
                             sourceControl={sourceControl}
+                            multiSourceControl={multiSourceControl}
                             onOpenDiff={openGitDiffTab}
                             onOpenGitGraph={openGitGraphFromContext}
                             onOpenFile={handleOpenFile}
@@ -1202,7 +1207,11 @@ export default function App() {
                       <SidebarRail
                         activeView={sidebarView}
                         onSelectView={persistSidebarView}
-                        changedCount={sourceControl.changedCount}
+                        changedCount={
+                          multiSourceControl.active
+                            ? multiSourceControl.changedCount
+                            : sourceControl.changedCount
+                        }
                       />
                     </div>
                   </ResizablePanel>

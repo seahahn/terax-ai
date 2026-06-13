@@ -78,23 +78,40 @@ import {
   type ReactNode,
 } from "react";
 import type { SourceControlSummary } from "./useSourceControl";
+import type { MultiSourceControl } from "./useMultiSourceControl";
 import {
   useSourceControlPanel,
   type CheckState,
   type SourceControlFileEntry,
 } from "./useSourceControlPanel";
 
+type OpenDiffInput = {
+  path: string;
+  repoRoot: string;
+  mode: "+" | "-";
+  originalPath: string | null;
+  title?: string;
+};
+
 type Props = {
   open: boolean;
   sourceControl: SourceControlSummary;
+  /**
+   * Multi-repo controller. When `active` with more than one repo, the panel
+   * renders one collapsible section per repo. Otherwise it falls back to the
+   * single `sourceControl` summary so the common case is unchanged.
+   */
+  multiSourceControl?: MultiSourceControl;
   onOpenGitGraph?: () => void;
-  onOpenDiff: (input: {
-    path: string;
-    repoRoot: string;
-    mode: "+" | "-";
-    originalPath: string | null;
-    title?: string;
-  }) => void;
+  onOpenDiff: (input: OpenDiffInput) => void;
+  onOpenFile?: (absolutePath: string) => void;
+  onNavigateToPath?: (path: string) => void;
+};
+
+type RepoSectionProps = {
+  sourceControl: SourceControlSummary;
+  onOpenGitGraph?: () => void;
+  onOpenDiff: (input: OpenDiffInput) => void;
   onOpenFile?: (absolutePath: string) => void;
   onNavigateToPath?: (path: string) => void;
 };
@@ -342,15 +359,14 @@ function BranchDropdown({
   );
 }
 
-export const SourceControlPanel = memo(function SourceControlPanel({
-  open,
+const RepoSection = memo(function RepoSection({
   sourceControl,
   onOpenGitGraph,
   onOpenDiff,
   onOpenFile,
   onNavigateToPath,
-}: Props) {
-  const scm = useSourceControlPanel(open, sourceControl, onOpenDiff);
+}: RepoSectionProps) {
+  const scm = useSourceControlPanel(true, sourceControl, onOpenDiff);
   const sidebarPosition = usePreferencesStore((s) => s.sidebarPosition);
   const refreshAnimationRef = useRef<number | null>(null);
   const [refreshAnimating, setRefreshAnimating] = useState(false);
@@ -610,14 +626,12 @@ export const SourceControlPanel = memo(function SourceControlPanel({
     [focusedEntry, handleRefresh, moveFocus, scm],
   );
 
-  if (!open) return null;
-
   const fetchBusy = sourceControl.busyAction === "fetch";
   const pullBusy = sourceControl.busyAction === "pull";
 
   return (
-    <TooltipProvider delayDuration={800} skipDelayDuration={300}>
-      <aside className="flex h-full min-w-0 flex-col bg-card/80 backdrop-blur [contain:layout_style]">
+    <>
+      <div className="flex h-full min-w-0 flex-col">
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 pb-2.5 pt-3">
           <div className="flex min-w-0 items-center gap-1.5">
             <BranchDropdown
@@ -966,7 +980,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
             )}
           </>
         ) : null}
-      </aside>
+      </div>
 
       <AlertDialog
         open={scm.pendingDiscard !== null}
@@ -995,6 +1009,111 @@ export const SourceControlPanel = memo(function SourceControlPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </>
+  );
+});
+
+/** Collapsible wrapper used in the multi-repo view. */
+const CollapsibleRepoSection = memo(function CollapsibleRepoSection({
+  repoRoot,
+  defaultExpanded,
+  ...sectionProps
+}: RepoSectionProps & {
+  repoRoot: string;
+  defaultExpanded: boolean;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const name = basename(repoRoot);
+  const summary = sectionProps.sourceControl;
+  const changedCount = summary.changedCount;
+  const branch = summary.status?.isDetached
+    ? "detached"
+    : (summary.status?.branch ?? summary.repo?.branch ?? "");
+
+  return (
+    <div className="flex min-h-0 flex-col border-b border-border/40 last:border-b-0 data-[expanded=true]:flex-1" data-expanded={expanded ? "true" : undefined}>
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="group flex shrink-0 cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left transition-colors hover:bg-foreground/[0.04]"
+      >
+        <HugeiconsIcon
+          icon={expanded ? ArrowDown01Icon : ArrowRight01Icon}
+          size={12}
+          strokeWidth={2}
+          className="shrink-0 text-muted-foreground"
+        />
+        <HugeiconsIcon
+          icon={FolderGitTwoIcon}
+          size={12}
+          strokeWidth={1.9}
+          className="shrink-0 text-muted-foreground"
+        />
+        <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-foreground">
+          {name}
+        </span>
+        {branch ? (
+          <span className="max-w-[40%] shrink-0 truncate text-[10.5px] font-medium text-muted-foreground">
+            {branch}
+          </span>
+        ) : null}
+        {changedCount > 0 ? (
+          <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full border border-border/60 px-1 text-[9.5px] font-semibold tabular-nums text-muted-foreground">
+            {changedCount}
+          </span>
+        ) : null}
+      </button>
+      {expanded ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <RepoSection {...sectionProps} />
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+export const SourceControlPanel = memo(function SourceControlPanel({
+  open,
+  sourceControl,
+  multiSourceControl,
+  onOpenGitGraph,
+  onOpenDiff,
+  onOpenFile,
+  onNavigateToPath,
+}: Props) {
+  if (!open) return null;
+
+  const repos = multiSourceControl?.active ? multiSourceControl.repos : null;
+  const multiActive = !!repos && repos.length > 1;
+
+  return (
+    <TooltipProvider delayDuration={800} skipDelayDuration={300}>
+      <aside className="flex h-full min-w-0 flex-col bg-card/80 backdrop-blur [contain:layout_style]">
+        {multiActive ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {repos.map((repo, index) => (
+              <CollapsibleRepoSection
+                key={repo.repoRoot}
+                repoRoot={repo.repoRoot}
+                defaultExpanded={index === 0}
+                sourceControl={repo.summary}
+                onOpenGitGraph={onOpenGitGraph}
+                onOpenDiff={onOpenDiff}
+                onOpenFile={onOpenFile}
+                onNavigateToPath={onNavigateToPath}
+              />
+            ))}
+          </div>
+        ) : (
+          <RepoSection
+            sourceControl={repos && repos.length === 1 ? repos[0].summary : sourceControl}
+            onOpenGitGraph={onOpenGitGraph}
+            onOpenDiff={onOpenDiff}
+            onOpenFile={onOpenFile}
+            onNavigateToPath={onNavigateToPath}
+          />
+        )}
+      </aside>
     </TooltipProvider>
   );
 });

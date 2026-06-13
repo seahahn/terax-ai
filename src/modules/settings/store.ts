@@ -168,6 +168,8 @@ export type Preferences = {
   editorFormatter: EditorFormatter;
   lspActivation: Record<string, LspActivation>;
   lspCustomServers: LspCustomServer[];
+  scmDetectNestedRepositories: boolean;
+  scmRepositoryScanMaxDepth: number;
 };
 
 export type EditorFormatter = "lsp" | "biome" | "prettier";
@@ -240,6 +242,13 @@ const KEY_EDITOR_FORMAT_ON_SAVE = "editorFormatOnSave";
 const KEY_EDITOR_FORMATTER = "editorFormatter";
 const KEY_LSP_ACTIVATION = "lspActivation";
 const KEY_LSP_CUSTOM_SERVERS = "lspCustomServers";
+const KEY_SCM_DETECT_NESTED_REPOS = "scmDetectNestedRepositories";
+const KEY_SCM_REPO_SCAN_MAX_DEPTH = "scmRepositoryScanMaxDepth";
+
+export const SCM_SCAN_MAX_DEPTH_DEFAULT = 1;
+export const SCM_SCAN_MAX_DEPTH_MIN = 0;
+export const SCM_SCAN_MAX_DEPTH_MAX = 8;
+export const SCM_SCAN_MAX_DEPTH_PRESETS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export const TERMINAL_FONT_SIZE_DEFAULT = 14;
 export const TERMINAL_FONT_SIZE_MIN = 8;
@@ -311,6 +320,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   editorFormatter: "lsp",
   lspActivation: {},
   lspCustomServers: [],
+  scmDetectNestedRepositories: true,
+  scmRepositoryScanMaxDepth: SCM_SCAN_MAX_DEPTH_DEFAULT,
 };
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
@@ -489,6 +500,13 @@ export async function loadPreferences(): Promise<Preferences> {
     lspCustomServers:
       get<LspCustomServer[]>(KEY_LSP_CUSTOM_SERVERS) ??
       DEFAULT_PREFERENCES.lspCustomServers,
+    scmDetectNestedRepositories:
+      get<boolean>(KEY_SCM_DETECT_NESTED_REPOS) ??
+      DEFAULT_PREFERENCES.scmDetectNestedRepositories,
+    scmRepositoryScanMaxDepth: clampScanMaxDepth(
+      get<number>(KEY_SCM_REPO_SCAN_MAX_DEPTH) ??
+        DEFAULT_PREFERENCES.scmRepositoryScanMaxDepth,
+    ),
   };
 }
 
@@ -765,6 +783,26 @@ export async function setEditorFormatter(
   await writePref(KEY_EDITOR_FORMATTER, value);
 }
 
+function clampScanMaxDepth(v: number): number {
+  if (!Number.isFinite(v)) return SCM_SCAN_MAX_DEPTH_DEFAULT;
+  return Math.min(
+    SCM_SCAN_MAX_DEPTH_MAX,
+    Math.max(SCM_SCAN_MAX_DEPTH_MIN, Math.round(v)),
+  );
+}
+
+export async function setScmDetectNestedRepositories(
+  value: boolean,
+): Promise<void> {
+  await writePref(KEY_SCM_DETECT_NESTED_REPOS, value);
+}
+
+export async function setScmRepositoryScanMaxDepth(
+  value: number,
+): Promise<void> {
+  await writePref(KEY_SCM_REPO_SCAN_MAX_DEPTH, clampScanMaxDepth(value));
+}
+
 export async function setAgentNotifications(value: boolean): Promise<void> {
   await writePref(KEY_AGENT_NOTIFICATIONS, value);
 }
@@ -848,6 +886,8 @@ export async function onPreferencesChange(
     [KEY_EDITOR_FORMATTER]: "editorFormatter",
     [KEY_LSP_ACTIVATION]: "lspActivation",
     [KEY_LSP_CUSTOM_SERVERS]: "lspCustomServers",
+    [KEY_SCM_DETECT_NESTED_REPOS]: "scmDetectNestedRepositories",
+    [KEY_SCM_REPO_SCAN_MAX_DEPTH]: "scmRepositoryScanMaxDepth",
   };
   // Same-process writes still fire onChange immediately; cross-window writes
   // arrive via the Tauri event emitted by writePref().

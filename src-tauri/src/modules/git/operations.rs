@@ -1,5 +1,5 @@
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::modules::git::errors::{GitError, Result};
 use crate::modules::git::parser::parse_porcelain_v2;
@@ -11,6 +11,7 @@ use crate::modules::git::types::{
     DiscardEntry, GitBranchEntry, GitBranchListResult, GitCommitFileChange, GitCommitResult,
     GitDiffContentResult, GitDiffResult, GitLogEntry, GitOutput, GitPanelSnapshot,
     GitPushResult, GitRepoInfo, GitStatusSnapshot, TextSource, DEFAULT_TIMEOUT_SECS,
+    DISCOVER_MAX_DEPTH, DISCOVER_MAX_DIRS, DISCOVER_MAX_REPOS,
     NETWORK_TIMEOUT_SECS,
 };
 use crate::modules::git::utils::{
@@ -79,6 +80,113 @@ fn resolve_repo_in_authorized(
         upstream,
         is_detached: head == "HEAD",
     }))
+}
+
+/// Directories we never descend into while scanning for nested repos: build
+/// output, dependency caches, and VCS internals. Kept deliberately small.
+const DISCOVER_IGNORE_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    "vendor",
+];
+
+/// Scan the directory tree beneath `root` (already authorized) for git repos.
+///
+/// `max_depth` is measured from `root`: depth 0 inspects only `root` itself,
+/// depth 1 also inspects its immediate children, and so on. A directory that
+/// contains a `.git` entry (dir for a normal repo, file for a worktree or
+/// submodule) is recorded as a repo root and is NOT descended into — matching
+/// VS Code's default of not nesting repos inside repos. The walk is bounded by
+/// `DISCOVER_MAX_DIRS` / `DISCOVER_MAX_REPOS`; when a cap is hit it returns
+/// whatever was found so far rather than erroring.
+pub fn discover_repos(
+    registry: &WorkspaceRegistry,
+    root: &str,
+    max_depth: u32,
+    workspace: &WorkspaceEnv,
+) -> Result<Vec<GitRepoInfo>> {
+    let root = canonical_dir(registry, root, workspace)?;
+    if !registry.is_authorized(&root.local_path) {
+        return Err(GitError::PathOutsideWorkspace(root.local_path));
+    }
+    ensure_git_available(&root.workspace)?;
+
+    let repo_paths = collect_repo_paths(&root.local_path, max_depth);
+
+    let mut repos: Vec<GitRepoInfo> = Vec::with_capacity(repo_paths.len());
+    for path in repo_paths {
+        let resolved = match canonical_dir(registry, &path.to_string_lossy(), &root.workspace) {
+            Ok(resolved) => resolved,
+            Err(_) => continue,
+        };
+        // Defense-in-depth: only authorize repos that are genuinely inside the
+        // scanned root. This makes the containment guarantee structural rather
+        // than relying on the walker never following symlinks or other escapes.
+        if !resolved.local_path.starts_with(&root.local_path) {
+            continue;
+        }
+        let _ = registry.authorize(&resolved.local_path);
+        match resolve_repo_in_authorized(registry, &resolved) {
+            Ok(Some(info)) => repos.push(info),
+            Ok(None) | Err(_) => continue,
+        }
+    }
+
+    repos.sort_by(|a, b| a.repo_root.cmp(&b.repo_root));
+    Ok(repos)
+}
+
+/// Pure filesystem walk for [`discover_repos`]: returns the roots of every git
+/// repo found beneath `root`, bounded by depth and the global dir/repo caps.
+/// A directory holding a `.git` entry is a repo root and is not descended into.
+fn collect_repo_paths(root: &Path, max_depth: u32) -> Vec<PathBuf> {
+    let depth_cap = max_depth.min(DISCOVER_MAX_DEPTH);
+    let mut repo_paths: Vec<PathBuf> = Vec::new();
+    let mut dirs_scanned: usize = 0;
+    let mut stack: Vec<(PathBuf, u32)> = vec![(root.to_path_buf(), 0)];
+
+    while let Some((dir, depth)) = stack.pop() {
+        if repo_paths.len() >= DISCOVER_MAX_REPOS || dirs_scanned >= DISCOVER_MAX_DIRS {
+            break;
+        }
+        dirs_scanned += 1;
+
+        if dir.join(".git").exists() {
+            repo_paths.push(dir);
+            // Do not descend into a discovered repo's subtree.
+            continue;
+        }
+
+        if depth >= depth_cap {
+            continue;
+        }
+
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let file_type = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(_) => continue,
+            };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if DISCOVER_IGNORE_DIRS.contains(&name.as_ref()) || name.starts_with('.') {
+                continue;
+            }
+            stack.push((entry.path(), depth + 1));
+        }
+    }
+
+    repo_paths
 }
 
 pub fn panel_snapshot(
@@ -1206,6 +1314,82 @@ mod tests {
     #[test]
     fn status_label_for_unknown_falls_back() {
         assert_eq!(status_label_for('X'), "Status X");
+    }
+
+    fn mk_repo(dir: &Path) {
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+    }
+
+    fn rels(root: &Path, mut paths: Vec<PathBuf>) -> Vec<String> {
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|p| {
+                p.strip_prefix(root)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| p.to_string_lossy().into_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn collect_repo_paths_finds_nested_repos_within_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mk_repo(&root.join("repo-a"));
+        mk_repo(&root.join("repo-b"));
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+
+        let found = rels(root, collect_repo_paths(root, 1));
+        assert_eq!(found, vec!["repo-a", "repo-b"]);
+    }
+
+    #[test]
+    fn collect_repo_paths_respects_depth_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mk_repo(&root.join("a/b/deep"));
+
+        // depth 1 cannot reach a/b/deep
+        assert!(collect_repo_paths(root, 1).is_empty());
+        // depth 3 reaches it
+        let found = rels(root, collect_repo_paths(root, 3));
+        assert_eq!(found, vec!["a/b/deep"]);
+    }
+
+    #[test]
+    fn collect_repo_paths_does_not_descend_into_repos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mk_repo(&root.join("outer"));
+        mk_repo(&root.join("outer/inner"));
+
+        let found = rels(root, collect_repo_paths(root, 5));
+        assert_eq!(found, vec!["outer"]);
+    }
+
+    #[test]
+    fn collect_repo_paths_skips_ignored_and_hidden_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mk_repo(&root.join("node_modules/pkg"));
+        mk_repo(&root.join(".cache/repo"));
+        mk_repo(&root.join("src/lib"));
+
+        let found = rels(root, collect_repo_paths(root, 4));
+        assert_eq!(found, vec!["src/lib"]);
+    }
+
+    #[test]
+    fn collect_repo_paths_detects_git_file_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let wt = root.join("worktree");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: /elsewhere/.git/worktrees/wt\n").unwrap();
+
+        let found = rels(root, collect_repo_paths(root, 1));
+        assert_eq!(found, vec!["worktree"]);
     }
 
     #[test]

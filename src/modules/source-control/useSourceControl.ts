@@ -6,8 +6,8 @@ import {
 import { useWorkspaceEnvStore, workspaceScopeKey } from "@/modules/workspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-const AUTO_FETCH_THROTTLE_MS = 5 * 60_000;
-const AUTO_FETCH_LRU_LIMIT = 16;
+export const AUTO_FETCH_THROTTLE_MS = 5 * 60_000;
+export const AUTO_FETCH_LRU_LIMIT = 16;
 const FOCUS_REFRESH_MIN_INTERVAL_MS = 1500;
 // Skip the context-change refetch when the data is this fresh and the new path
 // is still inside the loaded repo (cd-within-repo produces identical status).
@@ -67,7 +67,7 @@ type SourceControlSummaryState = {
   lastRemoteError: string | null;
 };
 
-function normalizeError(error: unknown): string {
+export function normalizeError(error: unknown): string {
   if (typeof error === "string") return error;
   if (error && typeof error === "object" && "message" in error) {
     const message = (error as { message?: unknown }).message;
@@ -76,7 +76,7 @@ function normalizeError(error: unknown): string {
   return "Unknown source control error";
 }
 
-function getContextualAction(
+export function getContextualAction(
   status: GitStatusSnapshot | null,
 ): SourceControlRemoteAction | null {
   if (!status?.upstream) return null;
@@ -136,7 +136,7 @@ export function getSourceControlRemoteIndicator(
   };
 }
 
-function touchAutoFetch(map: Map<string, number>, key: string): void {
+export function touchAutoFetch(map: Map<string, number>, key: string): void {
   map.delete(key);
   map.set(key, Date.now());
   while (map.size > AUTO_FETCH_LRU_LIMIT) {

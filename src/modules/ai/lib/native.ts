@@ -263,6 +263,12 @@ export const native = {
       cwd,
       workspace: currentWorkspaceEnv(),
     }),
+  gitDiscoverRepos: (root: string, maxDepth: number) =>
+    invoke<GitRepoInfo[]>("git_discover_repos", {
+      root,
+      maxDepth,
+      workspace: currentWorkspaceEnv(),
+    }),
   gitPanelSnapshot: (cwd: string) =>
     invoke<GitPanelSnapshot>("git_panel_snapshot", {
       cwd,

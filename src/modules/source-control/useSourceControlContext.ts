@@ -2,7 +2,9 @@ import { useCallback, useMemo } from "react";
 import { native } from "@/modules/ai/lib/native";
 import type { SidebarViewId } from "@/modules/sidebar";
 import type { Tab } from "@/modules/tabs";
+import { usePreferencesStore } from "@/modules/settings/preferences";
 import { useSourceControl } from "./useSourceControl";
+import { useMultiSourceControl } from "./useMultiSourceControl";
 
 function dirname(path: string | null): string | null {
   if (!path) return null;
@@ -78,6 +80,19 @@ export function useSourceControlContext({
     : badgeContextPath;
   const sourceControl = useSourceControl(sourceControlPath, true);
 
+  // Multi-repo detection scans beneath the opened folder. The single-repo
+  // `sourceControl` above still drives the rail badge / explorer decorations.
+  const detectNestedRepos = usePreferencesStore(
+    (s) => s.scmDetectNestedRepositories,
+  );
+  const scanMaxDepth = usePreferencesStore((s) => s.scmRepositoryScanMaxDepth);
+  const multiSourceControl = useMultiSourceControl(
+    explorerRoot,
+    detectNestedRepos,
+    scanMaxDepth,
+    sourceControl,
+  );
+
   const toggleSourceControl = useCallback(() => {
     cycleSidebarView("source-control");
   }, [cycleSidebarView]);
@@ -107,5 +122,10 @@ export function useSourceControlContext({
     sourceControlContextPath,
   ]);
 
-  return { sourceControl, toggleSourceControl, openGitGraphFromContext };
+  return {
+    sourceControl,
+    multiSourceControl,
+    toggleSourceControl,
+    openGitGraphFromContext,
+  };
 }
