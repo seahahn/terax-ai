@@ -5,7 +5,12 @@ import {
 } from "@/components/ui/resizable";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { getLaunchDir } from "@/lib/launchDir";
+import {
+  getLaunchDir,
+  getLaunchTarget,
+  type LaunchTarget,
+} from "@/lib/launchDir";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { quoteShellArg } from "@/lib/shellQuote";
 import { usePresence } from "@/lib/usePresence";
 import { useZoom } from "@/lib/useZoom";
@@ -305,6 +310,32 @@ export default function App() {
 
   useEditorFileSync({ tabs, tabsRef, editorRefs });
   useThemeFileEditing({ tabsRef, openFileTab });
+
+  // `terax <path>` integration. Cold start: a file arg opens an editor tab
+  // (the seeded terminal is already rooted at its parent dir via getLaunchDir).
+  // Warm start: the single-instance plugin focuses this window and emits
+  // `open-path`, so a second `terax <path>` adds a tab here instead of
+  // launching a new app. Registered early so warm launches never miss the event.
+  useEffect(() => {
+    const initial = getLaunchTarget();
+    if (initial?.kind === "file") {
+      openFileTab(initial.path, true);
+    }
+    const unlisten = getCurrentWebviewWindow().listen<LaunchTarget>(
+      "open-path",
+      ({ payload }) => {
+        if (payload.kind === "dir") {
+          newTab(payload.path);
+        } else {
+          openFileTab(payload.path, true);
+        }
+        void getCurrentWebviewWindow().setFocus();
+      },
+    );
+    return () => {
+      void unlisten.then((un) => un());
+    };
+  }, [openFileTab, newTab]);
 
   const { explorerRoot, inheritedCwdForNewTab } = useWorkspaceCwd(
     activeTab,

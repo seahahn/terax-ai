@@ -7,29 +7,84 @@ use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri::{PhysicalPosition, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 
-/// Drained on first read so HMR / re-mounts can't replay the launch dir.
-#[derive(Default)]
-struct LaunchDir(Mutex<Option<String>>);
+/// A `terax <path>` CLI launch target: a directory or a file.
+#[derive(Clone, serde::Serialize)]
+struct LaunchTarget {
+    path: String,
+    kind: LaunchKind,
+}
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum LaunchKind {
+    File,
+    Dir,
+}
+
+/// Drained on first read so HMR / re-mounts can't replay the launch target.
+#[derive(Default)]
+struct LaunchDir(Mutex<Option<LaunchTarget>>);
+
+/// Back-compat: the launch *directory* — the dir itself, or a file's parent.
+/// Drains the shared state; the frontend uses `get_launch_target` instead.
 #[tauri::command]
 fn get_launch_dir(state: State<'_, LaunchDir>) -> Option<String> {
+    state
+        .0
+        .lock()
+        .expect("LaunchDir mutex poisoned")
+        .take()
+        .map(|t| launch_cwd_of(&t))
+}
+
+/// The full launch target (path + kind). Drained on first read.
+#[tauri::command]
+fn get_launch_target(state: State<'_, LaunchDir>) -> Option<LaunchTarget> {
     state.0.lock().expect("LaunchDir mutex poisoned").take()
 }
 
-fn parse_launch_dir() -> Option<String> {
-    for arg in std::env::args().skip(1) {
+/// The directory to treat as the launch cwd: the dir itself, or a file's parent.
+fn launch_cwd_of(target: &LaunchTarget) -> String {
+    match target.kind {
+        LaunchKind::Dir => target.path.clone(),
+        LaunchKind::File => std::path::Path::new(&target.path)
+            .parent()
+            .map(crate::modules::fs::to_canon)
+            .unwrap_or_else(|| target.path.clone()),
+    }
+}
+
+/// Parse the first non-flag argv entry that resolves to an existing dir or file.
+/// `args` is a full argv (index 0 is the binary), matching both `std::env::args`
+/// and the single-instance callback's `argv`.
+fn parse_launch_target_from(args: &[String]) -> Option<LaunchTarget> {
+    for arg in args.iter().skip(1) {
         if arg.starts_with('-') {
             continue;
         }
-        let Ok(canon) = std::fs::canonicalize(&arg) else {
+        let Ok(canon) = std::fs::canonicalize(arg) else {
             continue;
         };
-        if !canon.is_dir() {
-            continue;
+        let path = crate::modules::fs::to_canon(&canon);
+        if canon.is_dir() {
+            return Some(LaunchTarget {
+                path,
+                kind: LaunchKind::Dir,
+            });
         }
-        return Some(crate::modules::fs::to_canon(&canon));
+        if canon.is_file() {
+            return Some(LaunchTarget {
+                path,
+                kind: LaunchKind::File,
+            });
+        }
     }
     None
+}
+
+fn parse_launch_target() -> Option<LaunchTarget> {
+    let args: Vec<String> = std::env::args().collect();
+    parse_launch_target_from(&args)
 }
 
 #[tauri::command]
@@ -127,10 +182,31 @@ pub fn run() {
         }
     }
 
-    let cli_dir = parse_launch_dir();
-    workspace::init_launch_cwd(cli_dir.as_deref());
+    let launch_target = parse_launch_target();
+    let launch_cwd = launch_target.as_ref().map(launch_cwd_of);
+    workspace::init_launch_cwd(launch_cwd.as_deref());
 
-    let builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default();
+
+    // The single-instance plugin MUST be registered first so a second
+    // `terax <path>` invocation forwards its argv to this running instance
+    // (focus the window + emit `open-path`) instead of spawning a new app.
+    // Desktop-only; matches the other desktop-gated plugins below.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(target) = parse_launch_target_from(&argv) {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.unminimize();
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                    // Window-scoped emit so the "settings" window never receives it.
+                    let _ = main.emit("open-path", target);
+                }
+            }
+        }));
+    }
+
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(tauri_plugin_clipboard_manager::init());
     builder
@@ -183,12 +259,12 @@ pub fn run() {
         .manage({
             let registry = workspace::WorkspaceRegistry::default();
             workspace::bootstrap_registry(&registry);
-            if let Some(ref launch_dir) = cli_dir {
+            if let Some(ref launch_dir) = launch_cwd {
                 let _ = registry.authorize(launch_dir);
             }
             registry
         })
-        .manage(LaunchDir(Mutex::new(cli_dir)))
+        .manage(LaunchDir(Mutex::new(launch_target)))
         .invoke_handler(tauri::generate_handler![
             pty::pty_open,
             pty::pty_write,
@@ -256,6 +332,7 @@ pub fn run() {
             workspace::workspace_authorize,
             workspace::workspace_current_dir,
             get_launch_dir,
+            get_launch_target,
             open_settings_window,
             agent::agent_enable_hooks,
             agent::agent_hooks_status,
@@ -282,4 +359,52 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod launch_target_tests {
+    use super::{parse_launch_target_from, LaunchKind};
+
+    fn argv(path: &str) -> Vec<String> {
+        // index 0 is the binary name, mirroring real argv.
+        vec!["terax".to_string(), path.to_string()]
+    }
+
+    #[test]
+    fn directory_arg_parses_as_dir() {
+        let dir = std::env::temp_dir();
+        let args = argv(&dir.to_string_lossy());
+        let target = parse_launch_target_from(&args).expect("dir should parse");
+        assert!(matches!(target.kind, LaunchKind::Dir));
+    }
+
+    #[test]
+    fn file_arg_parses_as_file() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("terax_launch_test_{}.txt", std::process::id()));
+        std::fs::write(&path, b"x").expect("write temp file");
+        let args = argv(&path.to_string_lossy());
+        let target = parse_launch_target_from(&args).expect("file should parse");
+        assert!(matches!(target.kind, LaunchKind::File));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn nonexistent_arg_is_none() {
+        let args = argv("/no/such/path/terax_does_not_exist_xyzzy");
+        assert!(parse_launch_target_from(&args).is_none());
+    }
+
+    #[test]
+    fn flag_arg_is_skipped() {
+        let args = argv("--some-flag");
+        assert!(parse_launch_target_from(&args).is_none());
+    }
+
+    #[test]
+    fn no_args_is_none() {
+        assert!(parse_launch_target_from(&["terax".to_string()]).is_none());
+        let empty: Vec<String> = Vec::new();
+        assert!(parse_launch_target_from(&empty).is_none());
+    }
 }
