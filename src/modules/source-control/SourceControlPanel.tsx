@@ -108,12 +108,20 @@ type Props = {
   onNavigateToPath?: (path: string) => void;
 };
 
+type RepoSectionLayout = "fill" | "stack";
+
 type RepoSectionProps = {
   sourceControl: SourceControlSummary;
   onOpenGitGraph?: () => void;
   onOpenDiff: (input: OpenDiffInput) => void;
   onOpenFile?: (absolutePath: string) => void;
   onNavigateToPath?: (path: string) => void;
+  /**
+   * "fill" (single-repo): the section fills the panel and its file list scrolls
+   * internally. "stack" (multi-repo): the section sizes to its content with the
+   * file list capped, so the whole panel scrolls vertically between repos.
+   */
+  layout?: RepoSectionLayout;
 };
 
 const SOURCE_CONTROL_TOOLTIP_CLASS =
@@ -124,6 +132,13 @@ const ROW_HEIGHTS = {
   header: 30,
   entry: 30,
 } as const;
+
+/**
+ * Max height of a repo's changed-files viewport in the multi-repo "stack"
+ * layout. Beyond this the list scrolls internally; below it the list sizes to
+ * its content so the outer panel scrolls between repos.
+ */
+const STACK_LIST_MAX_HEIGHT = 420;
 
 type RowDescriptor =
   | { kind: "banner-diverged"; key: string }
@@ -365,7 +380,9 @@ const RepoSection = memo(function RepoSection({
   onOpenDiff,
   onOpenFile,
   onNavigateToPath,
+  layout = "fill",
 }: RepoSectionProps) {
+  const isStack = layout === "stack";
   const scm = useSourceControlPanel(true, sourceControl, onOpenDiff);
   const sidebarPosition = usePreferencesStore((s) => s.sidebarPosition);
   const refreshAnimationRef = useRef<number | null>(null);
@@ -631,7 +648,12 @@ const RepoSection = memo(function RepoSection({
 
   return (
     <>
-      <div className="flex h-full min-w-0 flex-col">
+      <div
+        className={cn(
+          "flex min-w-0 flex-col",
+          isStack ? "min-h-0" : "h-full",
+        )}
+      >
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 pb-2.5 pt-3">
           <div className="flex min-w-0 items-center gap-1.5">
             <BranchDropdown
@@ -918,7 +940,7 @@ const RepoSection = memo(function RepoSection({
             </div>
 
             {scm.allClean ? (
-              <CleanTreeHint repoLabel={repoLabel} />
+              <CleanTreeHint repoLabel={repoLabel} compact={isStack} />
             ) : (
               <div
                 ref={containerRef}
@@ -929,11 +951,27 @@ const RepoSection = memo(function RepoSection({
                   focusedRowKey ? `scm-row-${focusedRowKey}` : undefined
                 }
                 onKeyDown={handlePanelKeyDown}
-                className="relative min-h-0 flex-1 outline-none focus-visible:ring-1 focus-visible:ring-primary/30"
+                className={cn(
+                  "relative outline-none focus-visible:ring-1 focus-visible:ring-primary/30",
+                  isStack ? "shrink-0" : "min-h-0 flex-1",
+                )}
               >
                 <div
                   ref={scrollRef}
-                  className="h-full overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]"
+                  className={cn(
+                    "overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]",
+                    isStack ? "max-h-[420px]" : "h-full",
+                  )}
+                  style={
+                    isStack
+                      ? {
+                          height: Math.min(
+                            virtualizer.getTotalSize(),
+                            STACK_LIST_MAX_HEIGHT,
+                          ),
+                        }
+                      : undefined
+                  }
                 >
                   <div
                     style={{
@@ -1031,7 +1069,7 @@ const CollapsibleRepoSection = memo(function CollapsibleRepoSection({
     : (summary.status?.branch ?? summary.repo?.branch ?? "");
 
   return (
-    <div className="flex min-h-0 flex-col border-b border-border/40 last:border-b-0 data-[expanded=true]:flex-1" data-expanded={expanded ? "true" : undefined}>
+    <div className="flex shrink-0 flex-col border-b border-border/40 last:border-b-0">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
@@ -1064,8 +1102,8 @@ const CollapsibleRepoSection = memo(function CollapsibleRepoSection({
         ) : null}
       </button>
       {expanded ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <RepoSection {...sectionProps} />
+        <div className="flex flex-col">
+          <RepoSection {...sectionProps} layout="stack" />
         </div>
       ) : null}
     </div>
@@ -1083,36 +1121,82 @@ export const SourceControlPanel = memo(function SourceControlPanel({
 }: Props) {
   if (!open) return null;
 
-  const repos = multiSourceControl?.active ? multiSourceControl.repos : null;
-  const multiActive = !!repos && repos.length > 1;
+  // When repository detection is active, the panel is driven entirely by the
+  // discovered repo list — never by the enclosing folder's single summary. That
+  // way a folder that is not itself a Git repo no longer shows a full-panel
+  // "Loading repository" / "No repository" message that masks the repos found
+  // beneath it (see PER-8 feedback #1).
+  const detection = multiSourceControl?.active ? multiSourceControl : null;
+  const repos = detection?.repos ?? null;
+
+  let content: ReactNode;
+  if (detection && repos) {
+    if (repos.length > 1) {
+      content = (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {repos.map((repo, index) => (
+            <CollapsibleRepoSection
+              key={repo.repoRoot}
+              repoRoot={repo.repoRoot}
+              defaultExpanded={index === 0}
+              sourceControl={repo.summary}
+              onOpenGitGraph={onOpenGitGraph}
+              onOpenDiff={onOpenDiff}
+              onOpenFile={onOpenFile}
+              onNavigateToPath={onNavigateToPath}
+            />
+          ))}
+        </div>
+      );
+    } else if (repos.length === 1) {
+      content = (
+        <RepoSection
+          sourceControl={repos[0].summary}
+          onOpenGitGraph={onOpenGitGraph}
+          onOpenDiff={onOpenDiff}
+          onOpenFile={onOpenFile}
+          onNavigateToPath={onNavigateToPath}
+        />
+      );
+    } else if (sourceControl.hasRepo) {
+      // Discovery returned nothing (e.g. a transient scan error) but the
+      // enclosing folder is itself a repo — fall back to showing it.
+      content = (
+        <RepoSection
+          sourceControl={sourceControl}
+          onOpenGitGraph={onOpenGitGraph}
+          onOpenDiff={onOpenDiff}
+          onOpenFile={onOpenFile}
+          onNavigateToPath={onNavigateToPath}
+        />
+      );
+    } else if (detection.isDiscovering) {
+      content = <PanelCenter title="Scanning for repositories…" />;
+    } else {
+      content = (
+        <PanelCenter
+          title="No repository"
+          body="No Git repositories were found in this folder."
+        />
+      );
+    }
+  } else {
+    // Detection disabled — classic single-repo behavior.
+    content = (
+      <RepoSection
+        sourceControl={sourceControl}
+        onOpenGitGraph={onOpenGitGraph}
+        onOpenDiff={onOpenDiff}
+        onOpenFile={onOpenFile}
+        onNavigateToPath={onNavigateToPath}
+      />
+    );
+  }
 
   return (
     <TooltipProvider delayDuration={800} skipDelayDuration={300}>
       <aside className="flex h-full min-w-0 flex-col bg-card/80 backdrop-blur [contain:layout_style]">
-        {multiActive ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            {repos.map((repo, index) => (
-              <CollapsibleRepoSection
-                key={repo.repoRoot}
-                repoRoot={repo.repoRoot}
-                defaultExpanded={index === 0}
-                sourceControl={repo.summary}
-                onOpenGitGraph={onOpenGitGraph}
-                onOpenDiff={onOpenDiff}
-                onOpenFile={onOpenFile}
-                onNavigateToPath={onNavigateToPath}
-              />
-            ))}
-          </div>
-        ) : (
-          <RepoSection
-            sourceControl={repos && repos.length === 1 ? repos[0].summary : sourceControl}
-            onOpenGitGraph={onOpenGitGraph}
-            onOpenDiff={onOpenDiff}
-            onOpenFile={onOpenFile}
-            onNavigateToPath={onNavigateToPath}
-          />
-        )}
+        {content}
       </aside>
     </TooltipProvider>
   );
@@ -1140,9 +1224,20 @@ function PanelCenter({
   );
 }
 
-function CleanTreeHint({ repoLabel }: { repoLabel: string }) {
+function CleanTreeHint({
+  repoLabel,
+  compact = false,
+}: {
+  repoLabel: string;
+  compact?: boolean;
+}) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-4 text-center">
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center gap-1.5 px-4 text-center",
+        compact ? "shrink-0 py-6" : "min-h-0 flex-1",
+      )}
+    >
       <div className="flex size-8 items-center justify-center rounded-full border border-border/55 text-muted-foreground">
         <HugeiconsIcon
           icon={CheckmarkCircle01Icon}
