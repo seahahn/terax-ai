@@ -41,6 +41,11 @@ import { useExplorerFileDrop } from "./lib/useExplorerFileDrop";
 import { useFileTree } from "./lib/useFileTree";
 import { useGitStatus } from "./lib/useGitStatus";
 import type { GitStatusCode } from "./lib/gitStatusUtils";
+import {
+  formatDroppedPaths,
+  pasteIntoLeaf,
+  useTerminalDropStore,
+} from "@/modules/terminal";
 import { useGlobalShortcuts } from "@/modules/shortcuts";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import type { GitStatusSnapshot } from "@/modules/ai/lib/native";
@@ -264,6 +269,10 @@ export const FileExplorer = memo(
       rootPath: rootPath ?? "",
       isDir: isDirAt,
       onMove: tree.movePath,
+      onPaneOver: useTerminalDropStore.getState().setTarget,
+      onDropToPane: (leafId, source) => {
+        pasteIntoLeaf(leafId, formatDroppedPaths([source]));
+      },
     });
 
     const fileDrop = useExplorerFileDrop({

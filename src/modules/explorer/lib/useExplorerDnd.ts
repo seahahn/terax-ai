@@ -5,6 +5,10 @@ type Options = {
   rootPath: string;
   isDir: (path: string) => boolean | undefined;
   onMove: (from: string, toDir: string) => void;
+  /** Highlight (or clear) the terminal pane currently under the drag. */
+  onPaneOver?: (leafId: number | null) => void;
+  /** Drop the dragged item's path into the terminal pane under the cursor. */
+  onDropToPane?: (leafId: number, source: string) => void;
 };
 
 const THRESHOLD = 5;
@@ -14,21 +18,39 @@ function parentDir(path: string): string {
   return i > 0 ? path.slice(0, i) : path;
 }
 
+// Pointer coords are already logical CSS px (unlike Tauri's native drop, which
+// can report physical px), so no devicePixelRatio scaling is needed here.
+function paneLeafAt(x: number, y: number): number | null {
+  const leafEl = document
+    .elementFromPoint(x, y)
+    ?.closest<HTMLElement>("[data-pane-leaf]");
+  if (!leafEl) return null;
+  const id = Number(leafEl.dataset.paneLeaf);
+  return Number.isFinite(id) ? id : null;
+}
+
 // Pointer-based, delegated on the container (no per-row handlers); sidesteps
 // native HTML5 DnD which Tauri intercepts when dragDropEnabled is on. The ghost
 // follows the cursor via direct DOM writes, so dragging re-renders only when the
 // drop target changes, not on every move.
-export function useExplorerDnd({ rootPath, isDir, onMove }: Options) {
+export function useExplorerDnd({
+  rootPath,
+  isDir,
+  onMove,
+  onPaneOver,
+  onDropToPane,
+}: Options) {
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
 
   const ghostElRef = useRef<HTMLDivElement | null>(null);
   const lastPosRef = useRef({ x: 0, y: 0 });
   const dropTargetRef = useRef<string | null>(null);
+  const paneTargetRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
   const cleanupRef = useRef<(() => void) | null>(null);
-  const optsRef = useRef({ rootPath, isDir, onMove });
-  optsRef.current = { rootPath, isDir, onMove };
+  const optsRef = useRef({ rootPath, isDir, onMove, onPaneOver, onDropToPane });
+  optsRef.current = { rootPath, isDir, onMove, onPaneOver, onDropToPane };
 
   const placeGhost = (x: number, y: number) => {
     lastPosRef.current = { x, y };
@@ -62,7 +84,25 @@ export function useExplorerDnd({ rootPath, isDir, onMove }: Options) {
         setDragLabel(name);
       }
       placeGhost(ev.clientX, ev.clientY);
-      const { rootPath, isDir } = optsRef.current;
+      const { rootPath, isDir, onPaneOver } = optsRef.current;
+      // A terminal pane under the cursor wins over any explorer folder: clear
+      // the move target so releasing here pastes the path instead of moving.
+      const leaf = paneLeafAt(ev.clientX, ev.clientY);
+      if (leaf !== null) {
+        if (dropTargetRef.current !== null) {
+          dropTargetRef.current = null;
+          setDropTargetDir(null);
+        }
+        if (paneTargetRef.current !== leaf) {
+          paneTargetRef.current = leaf;
+          onPaneOver?.(leaf);
+        }
+        return;
+      }
+      if (paneTargetRef.current !== null) {
+        paneTargetRef.current = null;
+        onPaneOver?.(null);
+      }
       const hit = document
         .elementFromPoint(ev.clientX, ev.clientY)
         ?.closest<HTMLElement>("[data-fs-path]");
@@ -86,13 +126,21 @@ export function useExplorerDnd({ rootPath, isDir, onMove }: Options) {
     const end = (commit: boolean) => {
       detach();
       if (!active) return;
-      if (commit && dropTargetRef.current)
-        optsRef.current.onMove(source, dropTargetRef.current);
+      const { onMove, onPaneOver, onDropToPane } = optsRef.current;
+      if (commit && paneTargetRef.current !== null) {
+        onDropToPane?.(paneTargetRef.current, source);
+      } else if (commit && dropTargetRef.current) {
+        onMove(source, dropTargetRef.current);
+      }
       suppressClickRef.current = true;
       setTimeout(() => {
         suppressClickRef.current = false;
       }, 0);
       dropTargetRef.current = null;
+      if (paneTargetRef.current !== null) {
+        paneTargetRef.current = null;
+        onPaneOver?.(null);
+      }
       setDragLabel(null);
       setDropTargetDir(null);
     };
