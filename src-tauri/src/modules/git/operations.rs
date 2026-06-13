@@ -142,7 +142,9 @@ pub fn discover_repos(
 
 /// Pure filesystem walk for [`discover_repos`]: returns the roots of every git
 /// repo found beneath `root`, bounded by depth and the global dir/repo caps.
-/// A directory holding a `.git` entry is a repo root and is not descended into.
+/// A directory holding a `.git` entry is a repo root; the walk keeps descending
+/// into it (up to the depth cap) so repositories nested inside another
+/// repository (e.g. a monorepo root with repos under `apps/`) are also found.
 fn collect_repo_paths(root: &Path, max_depth: u32) -> Vec<PathBuf> {
     let depth_cap = max_depth.min(DISCOVER_MAX_DEPTH);
     let mut repo_paths: Vec<PathBuf> = Vec::new();
@@ -155,10 +157,13 @@ fn collect_repo_paths(root: &Path, max_depth: u32) -> Vec<PathBuf> {
         }
         dirs_scanned += 1;
 
+        // Record this directory if it is a repo, but keep descending: a
+        // repository can itself contain further repositories (e.g. a monorepo
+        // whose root is a git repo with nested repos under `apps/`). Stopping at
+        // the first `.git` made every repo beneath a repo root invisible
+        // regardless of the configured scan depth.
         if dir.join(".git").exists() {
-            repo_paths.push(dir);
-            // Do not descend into a discovered repo's subtree.
-            continue;
+            repo_paths.push(dir.clone());
         }
 
         if depth >= depth_cap {
@@ -1358,14 +1363,33 @@ mod tests {
     }
 
     #[test]
-    fn collect_repo_paths_does_not_descend_into_repos() {
+    fn collect_repo_paths_descends_into_repos_to_find_nested() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         mk_repo(&root.join("outer"));
         mk_repo(&root.join("outer/inner"));
 
+        // A repo nested inside another repo is still discovered (depth allowing).
         let found = rels(root, collect_repo_paths(root, 5));
-        assert_eq!(found, vec!["outer"]);
+        assert_eq!(found, vec!["outer", "outer/inner"]);
+    }
+
+    #[test]
+    fn collect_repo_paths_finds_repos_nested_under_a_repo_root() {
+        // Mirrors the reported layout: the opened folder is itself a repo and
+        // holds further repos two levels down (root/apps/<service>).
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mk_repo(root);
+        mk_repo(&root.join("apps/auth"));
+        mk_repo(&root.join("apps/water-management"));
+
+        // Depth 1 only reaches the root (the nested repos sit at depth 2).
+        assert_eq!(rels(root, collect_repo_paths(root, 1)), vec![""]);
+
+        // Depth 2 surfaces the root and both nested repos.
+        let found = rels(root, collect_repo_paths(root, 2));
+        assert_eq!(found, vec!["", "apps/auth", "apps/water-management"]);
     }
 
     #[test]

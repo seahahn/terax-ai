@@ -245,7 +245,7 @@ const KEY_LSP_CUSTOM_SERVERS = "lspCustomServers";
 const KEY_SCM_DETECT_NESTED_REPOS = "scmDetectNestedRepositories";
 const KEY_SCM_REPO_SCAN_MAX_DEPTH = "scmRepositoryScanMaxDepth";
 
-export const SCM_SCAN_MAX_DEPTH_DEFAULT = 1;
+export const SCM_SCAN_MAX_DEPTH_DEFAULT = 3;
 export const SCM_SCAN_MAX_DEPTH_MIN = 0;
 export const SCM_SCAN_MAX_DEPTH_MAX = 8;
 export const SCM_SCAN_MAX_DEPTH_PRESETS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
