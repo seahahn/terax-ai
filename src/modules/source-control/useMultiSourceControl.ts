@@ -266,8 +266,12 @@ export function useMultiSourceControl(
   // single-repo `useSourceControl` already polls — we then defer to that summary
   // instead of running a second controller for the same root.
   const [dedupToSingle, setDedupToSingle] = useState(false);
-  const [, forceRender] = useState(0);
-  const bump = useCallback(() => forceRender((v) => v + 1), []);
+  // Bump this tick whenever a controller notifies of new status. The repos memo
+  // below depends on the tick VALUE (not the setter) so it re-reads controller
+  // summaries on every notify — otherwise the panel stays stuck on the initial
+  // status-less summaries ("Loading repository") until some other dep changes.
+  const [renderTick, setRenderTick] = useState(0);
+  const bump = useCallback(() => setRenderTick((v) => v + 1), []);
 
   const controllersRef = useRef(new Map<string, RepoController>());
   const discoverIdRef = useRef(0);
@@ -368,9 +372,9 @@ export function useMultiSourceControl(
       repoRoot,
       summary: getController(repoRoot).summary,
     }));
-    // forceRender re-runs this when any controller notifies.
+    // renderTick re-runs this when any controller notifies of new status.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roots, getController, forceRender]);
+  }, [roots, getController, renderTick]);
 
   const changedCount = useMemo(
     () => repos.reduce((sum, r) => sum + r.summary.changedCount, 0),
