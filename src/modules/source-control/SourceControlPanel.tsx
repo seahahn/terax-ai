@@ -103,7 +103,10 @@ type Props = {
    * single `sourceControl` summary so the common case is unchanged.
    */
   multiSourceControl?: MultiSourceControl;
-  onOpenGitGraph?: () => void;
+  onOpenGitGraph?: (target?: {
+    repoRoot?: string | null;
+    branch?: string | null;
+  }) => void;
   onOpenDiff: (input: OpenDiffInput) => void;
   onOpenFile?: (absolutePath: string) => void;
   onNavigateToPath?: (path: string) => void;
@@ -113,7 +116,10 @@ type RepoSectionLayout = "fill" | "stack";
 
 type RepoSectionProps = {
   sourceControl: SourceControlSummary;
-  onOpenGitGraph?: () => void;
+  onOpenGitGraph?: (target?: {
+    repoRoot?: string | null;
+    branch?: string | null;
+  }) => void;
   onOpenDiff: (input: OpenDiffInput) => void;
   onOpenFile?: (absolutePath: string) => void;
   onNavigateToPath?: (path: string) => void;
@@ -759,7 +765,12 @@ const RepoSection = memo(function RepoSection({
         {onOpenGitGraph ? (
           <button
             type="button"
-            onClick={() => onOpenGitGraph()}
+            onClick={() =>
+              onOpenGitGraph({
+                repoRoot: sourceControl.repo?.repoRoot ?? null,
+                branch: sourceControl.status?.branch ?? null,
+              })
+            }
             className="group flex shrink-0 cursor-pointer items-center gap-2 border-b border-border/40 px-3 py-2 text-left text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
           >
             <HugeiconsIcon

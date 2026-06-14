@@ -101,7 +101,20 @@ export function useSourceControlContext({
     cycleSidebarView("source-control");
   }, [cycleSidebarView]);
 
-  const openGitGraphFromContext = useCallback(async () => {
+  const openGitGraphFromContext = useCallback(
+    async (target?: { repoRoot?: string | null; branch?: string | null }) => {
+    // Explicit target (multi-repo: the section whose button was clicked). Each
+    // repo section carries its own summary, so honor that repo directly instead
+    // of re-deriving from the single ambient context path — that derivation
+    // points at the enclosing folder (often not itself a repo), which made the
+    // click a silent no-op in multi-repo workspaces (PER-12).
+    if (target?.repoRoot) {
+      openCommitHistoryTab({
+        repoRoot: target.repoRoot,
+        branch: target.branch ?? null,
+      });
+      return;
+    }
     const known = sourceControl.hasRepo ? sourceControl.repo : null;
     if (known) {
       openCommitHistoryTab({
@@ -118,13 +131,15 @@ export function useSourceControlContext({
     } catch {
       /* noop */
     }
-  }, [
-    openCommitHistoryTab,
-    sourceControl.hasRepo,
-    sourceControl.repo,
-    sourceControl.status?.branch,
-    sourceControlContextPath,
-  ]);
+    },
+    [
+      openCommitHistoryTab,
+      sourceControl.hasRepo,
+      sourceControl.repo,
+      sourceControl.status?.branch,
+      sourceControlContextPath,
+    ],
+  );
 
   return {
     sourceControl,
