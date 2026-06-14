@@ -18,6 +18,14 @@ import {
   terminalLineNavigationSequence,
   terminalWordNavigationSequence,
 } from "./keymap";
+import {
+  computeSelection,
+  type SelectDir,
+  type SelectionBuffer,
+  type SelectionState,
+  type SelectUnit,
+  type SelPoint,
+} from "./terminalSelection";
 
 export const POOL_MAX_SIZE = 5;
 const FIT_DEBOUNCE_MS = 8;
@@ -294,6 +302,18 @@ function createSlot(): Slot {
         });
       }
       event.preventDefault();
+      return false;
+    }
+    const shiftWordDir = isShiftWordSelect(event);
+    if (shiftWordDir) {
+      event.preventDefault();
+      if (event.type === "keydown") extendViewportSelection(slot, "word", shiftWordDir);
+      return false;
+    }
+    const shiftLineDir = isShiftLineSelect(event);
+    if (shiftLineDir) {
+      event.preventDefault();
+      if (event.type === "keydown") extendViewportSelection(slot, "line", shiftLineDir);
       return false;
     }
     return true;
@@ -1070,4 +1090,61 @@ function isShiftEnter(e: KeyboardEvent): boolean {
   return (
     e.key === "Enter" && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
   );
+}
+
+function isShiftWordSelect(e: KeyboardEvent): SelectDir | null {
+  if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return null;
+  if (e.key === "ArrowLeft" || e.code === "ArrowLeft") return "left";
+  if (e.key === "ArrowRight" || e.code === "ArrowRight") return "right";
+  return null;
+}
+
+function isShiftLineSelect(e: KeyboardEvent): SelectDir | null {
+  if (!IS_MAC) return null;
+  if (!e.metaKey || !e.shiftKey || e.ctrlKey || e.altKey) return null;
+  if (e.key === "ArrowLeft" || e.code === "ArrowLeft") return "left";
+  if (e.key === "ArrowRight" || e.code === "ArrowRight") return "right";
+  return null;
+}
+
+// Per-terminal selection state: both endpoints are tracked explicitly so we
+// never have to reconstruct "which end is fixed" from the live selection.
+const selectionStates = new WeakMap<Terminal, SelectionState>();
+
+function extendViewportSelection(
+  slot: Slot,
+  unit: SelectUnit,
+  dir: SelectDir,
+): void {
+  const { term } = slot;
+  const buf = term.buffer.active;
+  // Absolute buffer row of the PTY cursor (baseY, not viewportY, so scrollback
+  // position never shifts the anchor).
+  const cursorRow = buf.baseY + buf.cursorY;
+  const cursor: SelPoint = { col: buf.cursorX, row: cursorRow };
+
+  const adapter: SelectionBuffer = {
+    cols: term.cols,
+    lineText: (row) => buf.getLine(row)?.translateToString(false) ?? "",
+    contentLen: (row) => buf.getLine(row)?.translateToString(true).length ?? 0,
+    lastRow: cursorRow,
+  };
+
+  const { range, state } = computeSelection(
+    selectionStates.get(term) ?? null,
+    term.hasSelection(),
+    cursor,
+    adapter,
+    unit,
+    dir,
+  );
+
+  if (!range || !state) {
+    term.clearSelection();
+    selectionStates.delete(term);
+    return;
+  }
+
+  term.select(range.startCol, range.startRow, range.length);
+  selectionStates.set(term, state);
 }

@@ -1,12 +1,12 @@
 export type TerminalKeyEvent = Pick<
   KeyboardEvent,
-  "altKey" | "ctrlKey" | "metaKey" | "key" | "code"
+  "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "key" | "code"
 >;
 
 export type PlatformOpts = { isMac: boolean };
 
 export function terminalWordNavigationSequence(event: TerminalKeyEvent): string | null {
-  if (!event.altKey || event.ctrlKey || event.metaKey) return null;
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
   if (event.key === "ArrowLeft" || event.code === "ArrowLeft") return "\x1bb";
   if (event.key === "ArrowRight" || event.code === "ArrowRight") return "\x1bf";
   return null;
@@ -19,7 +19,7 @@ export function terminalLineNavigationSequence(
   opts: PlatformOpts,
 ): string | null {
   if (!opts.isMac) return null;
-  if (!event.metaKey || event.altKey || event.ctrlKey) return null;
+  if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return null;
   if (event.key === "ArrowLeft" || event.code === "ArrowLeft") return "\x01";
   if (event.key === "ArrowRight" || event.code === "ArrowRight") return "\x05";
   return null;

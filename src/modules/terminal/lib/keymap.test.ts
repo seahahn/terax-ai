@@ -11,6 +11,7 @@ const evt = (partial: Partial<TerminalKeyEvent>): TerminalKeyEvent => ({
   altKey: false,
   ctrlKey: false,
   metaKey: false,
+  shiftKey: false,
   key: "",
   code: "",
   ...partial,
@@ -37,6 +38,19 @@ describe("terminalWordNavigationSequence", () => {
     expect(
       terminalWordNavigationSequence(
         evt({ key: "ArrowLeft", code: "ArrowLeft" }),
+      ),
+    ).toBeNull();
+  });
+
+  it("does not remap Shift+Option+Arrow (passes through for selection)", () => {
+    expect(
+      terminalWordNavigationSequence(
+        evt({ altKey: true, shiftKey: true, key: "ArrowLeft", code: "ArrowLeft" }),
+      ),
+    ).toBeNull();
+    expect(
+      terminalWordNavigationSequence(
+        evt({ altKey: true, shiftKey: true, key: "ArrowRight", code: "ArrowRight" }),
       ),
     ).toBeNull();
   });
@@ -74,6 +88,21 @@ describe("terminalLineNavigationSequence", () => {
     expect(
       terminalLineNavigationSequence(
         evt({ metaKey: true, altKey: true, key: "ArrowLeft", code: "ArrowLeft" }),
+        { isMac: true },
+      ),
+    ).toBeNull();
+  });
+
+  it("does not remap Shift+Cmd+Arrow (passes through for line selection)", () => {
+    expect(
+      terminalLineNavigationSequence(
+        evt({ metaKey: true, shiftKey: true, key: "ArrowLeft", code: "ArrowLeft" }),
+        { isMac: true },
+      ),
+    ).toBeNull();
+    expect(
+      terminalLineNavigationSequence(
+        evt({ metaKey: true, shiftKey: true, key: "ArrowRight", code: "ArrowRight" }),
         { isMac: true },
       ),
     ).toBeNull();
