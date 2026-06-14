@@ -49,6 +49,7 @@ import {
   COMPACT_ITEM,
 } from "@/modules/explorer/lib/menuItemClass";
 import { joinPath } from "@/modules/explorer/lib/useFileTree";
+import { RepoVisibilityControl } from "./RepoVisibilityControl";
 import {
   AiContentGenerator02Icon,
   Alert02Icon,
@@ -1128,24 +1129,55 @@ export const SourceControlPanel = memo(function SourceControlPanel({
   // beneath it (see PER-8 feedback #1).
   const detection = multiSourceControl?.active ? multiSourceControl : null;
   const repos = detection?.repos ?? null;
+  const allRepos = detection?.allRepos ?? null;
 
   let content: ReactNode;
-  if (detection && repos) {
-    if (repos.length > 1) {
+  if (detection && repos && allRepos) {
+    if (allRepos.length > 1) {
+      // Multi-repo mode keys on the full discovered count so the visibility
+      // control stays visible even when every repo is hidden.
+      const visibilityControl = (
+        <RepoVisibilityControl
+          allRepos={allRepos}
+          isHidden={(root) =>
+            !repos.some((r) => r.repoRoot === root)
+          }
+          scanRoot={detection.scanRoot}
+          setRepoHidden={detection.setRepoHidden}
+          showAllRepos={detection.showAllRepos}
+          hideAllRepos={detection.hideAllRepos}
+        />
+      );
       content = (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {repos.map((repo, index) => (
-            <CollapsibleRepoSection
-              key={repo.repoRoot}
-              repoRoot={repo.repoRoot}
-              defaultExpanded={index === 0}
-              sourceControl={repo.summary}
-              onOpenGitGraph={onOpenGitGraph}
-              onOpenDiff={onOpenDiff}
-              onOpenFile={onOpenFile}
-              onNavigateToPath={onNavigateToPath}
+          {visibilityControl}
+          {repos.length === 0 ? (
+            <PanelCenter
+              title="All repositories hidden"
+              action={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => detection.showAllRepos()}
+                >
+                  Show all
+                </Button>
+              }
             />
-          ))}
+          ) : (
+            repos.map((repo, index) => (
+              <CollapsibleRepoSection
+                key={repo.repoRoot}
+                repoRoot={repo.repoRoot}
+                defaultExpanded={index === 0}
+                sourceControl={repo.summary}
+                onOpenGitGraph={onOpenGitGraph}
+                onOpenDiff={onOpenDiff}
+                onOpenFile={onOpenFile}
+                onNavigateToPath={onNavigateToPath}
+              />
+            ))
+          )}
         </div>
       );
     } else if (repos.length === 1) {

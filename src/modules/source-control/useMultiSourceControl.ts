@@ -1,4 +1,5 @@
 import { native, type GitRepoInfo } from "@/modules/ai/lib/native";
+import { setScmHiddenRepositories } from "@/modules/settings/store";
 import { useWorkspaceEnvStore, workspaceScopeKey } from "@/modules/workspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -22,13 +23,24 @@ export type MultiSourceControlRepo = {
 export type MultiSourceControl = {
   /** True while detection is enabled and produced a usable repo list. */
   active: boolean;
+  /** Full discovered repo list, including ones the user has hidden. */
+  allRepos: MultiSourceControlRepo[];
+  /** Visible subset of {@link allRepos} (full list minus hidden roots). */
   repos: MultiSourceControlRepo[];
   isDiscovering: boolean;
   discoverError: string | null;
-  /** Aggregate changed-file count across every repo (drives the rail badge). */
+  /** Aggregate changed-file count across the VISIBLE repos (drives the rail badge). */
   changedCount: number;
+  /** Scan root the repos were discovered beneath; used for relative paths. */
+  scanRoot: string | null;
   /** Re-runs discovery and refreshes every repo's status. */
   refresh: (options?: { remote?: SourceControlRefreshMode }) => Promise<void>;
+  /** Hide/show a single repo by its root, persisting to preferences. */
+  setRepoHidden: (repoRoot: string, hidden: boolean) => void;
+  /** Reveal every currently-discovered repo. */
+  showAllRepos: () => void;
+  /** Hide every currently-discovered repo. */
+  hideAllRepos: () => void;
 };
 
 /**
@@ -254,6 +266,7 @@ export function useMultiSourceControl(
   explorerRoot: string | null,
   enabled: boolean,
   maxDepth: number,
+  hiddenRepositories: string[],
   singleSummary: SourceControlSummary,
 ): MultiSourceControl {
   const workspaceEnv = useWorkspaceEnvStore((s) => s.env);
@@ -367,7 +380,41 @@ export function useMultiSourceControl(
     [runDiscovery],
   );
 
-  const repos = useMemo<MultiSourceControlRepo[]>(() => {
+  // Set of hidden roots from the persisted preference. Recomputed on every
+  // change to `hiddenRepositories` (passed fresh from the store each render).
+  const hiddenSet = useMemo(
+    () => new Set(hiddenRepositories),
+    [hiddenRepositories],
+  );
+
+  // Visibility handlers persist through the preference; they read the latest
+  // `hiddenRepositories` arg via the closure deps so toggling re-renders.
+  const setRepoHidden = useCallback(
+    (repoRoot: string, hidden: boolean) => {
+      const isHidden = hiddenRepositories.includes(repoRoot);
+      if (hidden === isHidden) return;
+      const next = hidden
+        ? [...hiddenRepositories, repoRoot]
+        : hiddenRepositories.filter((r) => r !== repoRoot);
+      void setScmHiddenRepositories(next);
+    },
+    [hiddenRepositories],
+  );
+
+  const showAllRepos = useCallback(() => {
+    const currentRootSet = new Set(roots);
+    const next = hiddenRepositories.filter((r) => !currentRootSet.has(r));
+    if (next.length === hiddenRepositories.length) return;
+    void setScmHiddenRepositories(next);
+  }, [hiddenRepositories, roots]);
+
+  const hideAllRepos = useCallback(() => {
+    const next = Array.from(new Set([...hiddenRepositories, ...roots]));
+    if (next.length === hiddenRepositories.length) return;
+    void setScmHiddenRepositories(next);
+  }, [hiddenRepositories, roots]);
+
+  const allRepos = useMemo<MultiSourceControlRepo[]>(() => {
     return roots.map((repoRoot) => ({
       repoRoot,
       summary: getController(repoRoot).summary,
@@ -375,6 +422,18 @@ export function useMultiSourceControl(
     // renderTick re-runs this when any controller notifies of new status.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roots, getController, renderTick]);
+
+  // Visibility filtering only applies in multi-repo mode (>1 discovered),
+  // which is the only state where the visibility control is shown. With a sole
+  // discovered repo there's no control to unhide it, so a stale hidden entry
+  // from a prior multi-repo session must not strand it — always show it.
+  const repos = useMemo<MultiSourceControlRepo[]>(
+    () =>
+      allRepos.length > 1
+        ? allRepos.filter((r) => !hiddenSet.has(r.repoRoot))
+        : allRepos,
+    [allRepos, hiddenSet],
+  );
 
   const changedCount = useMemo(
     () => repos.reduce((sum, r) => sum + r.summary.changedCount, 0),
@@ -385,44 +444,61 @@ export function useMultiSourceControl(
   // `singleSummary` (the hook already polling it) — no second controller, so
   // the badge count and panel section reflect real status without doubling IPC.
   if (dedupToSingle) {
+    const single = singleSummary.hasRepo
+      ? [
+          {
+            repoRoot: singleSummary.repo?.repoRoot ?? "",
+            summary: singleSummary,
+          },
+        ]
+      : [];
     return {
       active: true,
-      repos: singleSummary.hasRepo
-        ? [
-            {
-              repoRoot: singleSummary.repo?.repoRoot ?? "",
-              summary: singleSummary,
-            },
-          ]
-        : [],
+      allRepos: single,
+      repos: single,
       isDiscovering,
       discoverError,
       changedCount: singleSummary.changedCount,
+      scanRoot: explorerRoot,
       refresh,
+      setRepoHidden,
+      showAllRepos,
+      hideAllRepos,
     };
   }
 
   // When detection is off, mirror the single-repo summary so callers can use a
   // uniform shape with zero behavior change.
   if (!enabled) {
+    const single = singleSummary.hasRepo
+      ? [{ repoRoot: singleSummary.repo?.repoRoot ?? "", summary: singleSummary }]
+      : [];
     return {
       active: false,
-      repos: singleSummary.hasRepo
-        ? [{ repoRoot: singleSummary.repo?.repoRoot ?? "", summary: singleSummary }]
-        : [],
+      allRepos: single,
+      repos: single,
       isDiscovering: false,
       discoverError: null,
       changedCount: singleSummary.changedCount,
+      scanRoot: explorerRoot,
       refresh: (options) => singleSummary.refresh(options),
+      setRepoHidden,
+      showAllRepos,
+      hideAllRepos,
     };
   }
 
   return {
     active: true,
+    allRepos,
     repos,
     isDiscovering,
     discoverError,
     changedCount,
+    scanRoot: explorerRoot,
     refresh,
+    setRepoHidden,
+    showAllRepos,
+    hideAllRepos,
   };
 }

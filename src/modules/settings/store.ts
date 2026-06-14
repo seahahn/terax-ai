@@ -170,6 +170,7 @@ export type Preferences = {
   lspCustomServers: LspCustomServer[];
   scmDetectNestedRepositories: boolean;
   scmRepositoryScanMaxDepth: number;
+  scmHiddenRepositories: string[];
 };
 
 export type EditorFormatter = "lsp" | "biome" | "prettier";
@@ -244,6 +245,7 @@ const KEY_LSP_ACTIVATION = "lspActivation";
 const KEY_LSP_CUSTOM_SERVERS = "lspCustomServers";
 const KEY_SCM_DETECT_NESTED_REPOS = "scmDetectNestedRepositories";
 const KEY_SCM_REPO_SCAN_MAX_DEPTH = "scmRepositoryScanMaxDepth";
+const KEY_SCM_HIDDEN_REPOS = "scmHiddenRepositories";
 
 export const SCM_SCAN_MAX_DEPTH_DEFAULT = 3;
 export const SCM_SCAN_MAX_DEPTH_MIN = 0;
@@ -322,6 +324,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lspCustomServers: [],
   scmDetectNestedRepositories: true,
   scmRepositoryScanMaxDepth: SCM_SCAN_MAX_DEPTH_DEFAULT,
+  scmHiddenRepositories: [],
 };
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
@@ -506,6 +509,9 @@ export async function loadPreferences(): Promise<Preferences> {
     scmRepositoryScanMaxDepth: clampScanMaxDepth(
       get<number>(KEY_SCM_REPO_SCAN_MAX_DEPTH) ??
         DEFAULT_PREFERENCES.scmRepositoryScanMaxDepth,
+    ),
+    scmHiddenRepositories: sanitizeHiddenRepos(
+      get<unknown>(KEY_SCM_HIDDEN_REPOS),
     ),
   };
 }
@@ -783,6 +789,11 @@ export async function setEditorFormatter(
   await writePref(KEY_EDITOR_FORMATTER, value);
 }
 
+function sanitizeHiddenRepos(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === "string");
+}
+
 function clampScanMaxDepth(v: number): number {
   if (!Number.isFinite(v)) return SCM_SCAN_MAX_DEPTH_DEFAULT;
   return Math.min(
@@ -801,6 +812,12 @@ export async function setScmRepositoryScanMaxDepth(
   value: number,
 ): Promise<void> {
   await writePref(KEY_SCM_REPO_SCAN_MAX_DEPTH, clampScanMaxDepth(value));
+}
+
+export async function setScmHiddenRepositories(
+  value: string[],
+): Promise<void> {
+  await writePref(KEY_SCM_HIDDEN_REPOS, sanitizeHiddenRepos(value));
 }
 
 export async function setAgentNotifications(value: boolean): Promise<void> {
@@ -888,6 +905,7 @@ export async function onPreferencesChange(
     [KEY_LSP_CUSTOM_SERVERS]: "lspCustomServers",
     [KEY_SCM_DETECT_NESTED_REPOS]: "scmDetectNestedRepositories",
     [KEY_SCM_REPO_SCAN_MAX_DEPTH]: "scmRepositoryScanMaxDepth",
+    [KEY_SCM_HIDDEN_REPOS]: "scmHiddenRepositories",
   };
   // Same-process writes still fire onChange immediately; cross-window writes
   // arrive via the Tauri event emitted by writePref().

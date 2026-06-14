@@ -86,10 +86,14 @@ export function useSourceControlContext({
     (s) => s.scmDetectNestedRepositories,
   );
   const scanMaxDepth = usePreferencesStore((s) => s.scmRepositoryScanMaxDepth);
+  const hiddenRepositories = usePreferencesStore(
+    (s) => s.scmHiddenRepositories,
+  );
   const multiSourceControl = useMultiSourceControl(
     explorerRoot,
     detectNestedRepos,
     scanMaxDepth,
+    hiddenRepositories,
     sourceControl,
   );
 
