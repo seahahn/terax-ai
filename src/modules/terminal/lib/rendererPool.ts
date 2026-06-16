@@ -1,11 +1,9 @@
 import { resolveFontFamily } from "@/lib/fonts";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { buildTerminalTheme } from "@/styles/terminalTheme";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
-import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type FontWeight, Terminal } from "@xterm/xterm";
 import { shouldCursorBlink } from "./cursorBlink";
@@ -18,6 +16,7 @@ import {
   terminalLineNavigationSequence,
   terminalWordNavigationSequence,
 } from "./keymap";
+import { registerTerminalLinkProvider } from "./terminalLinkProvider";
 import {
   computeSelection,
   type SelectDir,
@@ -40,6 +39,7 @@ export type SlotAdapter = {
   isLeafBusy(leafId: number): boolean;
   isLeafVisible(leafId: number): boolean;
   storeSnapshot(leafId: number, out: SerializeOutput): void;
+  getLeafCwd(leafId: number): string | undefined;
 };
 
 export type LeafBridge = {
@@ -211,9 +211,6 @@ function createSlot(): Slot {
   term.loadAddon(fitAddon);
   term.loadAddon(searchAddon);
   term.loadAddon(serializeAddon);
-  term.loadAddon(
-    new WebLinksAddon((_e, uri) => openUrl(uri).catch(console.error)),
-  );
 
   const host = document.createElement("div");
   host.style.cssText = "width:100%;height:100%;";
@@ -246,6 +243,17 @@ function createSlot(): Slot {
     lastH: 0,
     lastUsedAt: 0,
   };
+
+  // Clickable file paths / URLs (Cmd+click). Registered once for the slot's
+  // lifetime — the IDisposable is released by term.dispose() in disposeSlot,
+  // so it is intentionally NOT added to oscDisposers (which are drained on
+  // every rebind/retention discard).
+  registerTerminalLinkProvider(term, {
+    getCwd: () =>
+      slot.currentLeafId != null
+        ? (adapter?.getLeafCwd(slot.currentLeafId) ?? undefined)
+        : undefined,
+  });
 
   term.attachCustomKeyEventHandler((event) => {
     // During IME composition the browser is assembling a multi-keystroke
@@ -307,13 +315,15 @@ function createSlot(): Slot {
     const shiftWordDir = isShiftWordSelect(event);
     if (shiftWordDir) {
       event.preventDefault();
-      if (event.type === "keydown") extendViewportSelection(slot, "word", shiftWordDir);
+      if (event.type === "keydown")
+        extendViewportSelection(slot, "word", shiftWordDir);
       return false;
     }
     const shiftLineDir = isShiftLineSelect(event);
     if (shiftLineDir) {
       event.preventDefault();
-      if (event.type === "keydown") extendViewportSelection(slot, "line", shiftLineDir);
+      if (event.type === "keydown")
+        extendViewportSelection(slot, "line", shiftLineDir);
       return false;
     }
     return true;

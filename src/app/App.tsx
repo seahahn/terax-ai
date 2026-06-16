@@ -14,6 +14,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { quoteShellArg } from "@/lib/shellQuote";
 import { usePresence } from "@/lib/usePresence";
 import { useZoom } from "@/lib/useZoom";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn, isMarkdownPath } from "@/lib/utils";
 import {
   AgentNotificationsBridge,
@@ -86,13 +87,14 @@ import {
   leafIds,
   navigateFocusedBlocks,
   type TerminalPaneHandle,
+  TerminalUrlDialog,
   useTerminalFileDrop,
+  useTerminalLinks,
   writeToSession,
 } from "@/modules/terminal";
 import { ThemeProvider, useThemeFileEditing } from "@/modules/theme";
 import { UpdaterDialog } from "@/modules/updater";
 import { useWorkspaceEnvStore, type WorkspaceEnv } from "@/modules/workspace";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { SearchAddon } from "@xterm/addon-search";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloseDialogs } from "./components/CloseDialogs";
@@ -622,17 +624,17 @@ export default function App() {
     toggleSourceControl,
     openGitGraphFromContext,
   } = useSourceControlContext({
-      activeTab,
-      tabs,
-      activeTerminalLeafCwd,
-      explorerRoot,
-      launchCwd,
-      launchCwdResolved,
-      home,
-      sidebarView,
-      cycleSidebarView,
-      openCommitHistoryTab,
-    });
+    activeTab,
+    tabs,
+    activeTerminalLeafCwd,
+    explorerRoot,
+    launchCwd,
+    launchCwdResolved,
+    home,
+    sidebarView,
+    cycleSidebarView,
+    openCommitHistoryTab,
+  });
   const explorerGitDecorations = usePreferencesStore(
     (s) => s.explorerGitDecorations,
   );
@@ -1085,6 +1087,25 @@ export default function App() {
     return () => setLspNavigator(null);
   }, [openContentHit]);
 
+  // Register terminal link handlers once: Cmd+click on a file path opens it in
+  // an editor (jumping to a line if present); a directory should reveal in the
+  // explorer; a URL opens a preview tab.
+  useEffect(() => {
+    useTerminalLinks.getState().setHandlers({
+      openPath: (abs, line, isDir) => {
+        if (isDir) {
+          // TODO(dir-reveal): no programmatic explorer reveal API exists yet;
+          // open nothing for directories rather than break the gesture.
+          return;
+        }
+        openContentHit(abs, line ?? 1);
+      },
+      openPreview: (url) => {
+        openPreviewTab(url);
+      },
+    });
+  }, [openContentHit, openPreviewTab]);
+
   const insertHistoryCommand = useMemo(
     () =>
       isTerminalTab && activeLeafId !== null
@@ -1336,6 +1357,8 @@ export default function App() {
           />
 
           <UpdaterDialog />
+
+          <TerminalUrlDialog />
 
           <CloseDialogs
             tabs={tabs}

@@ -26,6 +26,8 @@ export type BackgroundKind = "none" | "image";
 
 export type SidebarPosition = "left" | "right";
 
+export type TerminalLinkUrlTarget = "ask" | "preview" | "browser";
+
 export const EDITOR_THEMES = [
   "kanagawa",
   "kanagawa-lotus",
@@ -161,6 +163,7 @@ export type Preferences = {
   agentNotifications: boolean;
   defaultWorkspaceEnv: string;
   sidebarPosition: SidebarPosition;
+  terminalLinkUrlTarget: TerminalLinkUrlTarget;
   shortcuts: Record<ShortcutId, KeyBinding[]>;
   editorAutoSave: boolean;
   editorAutoSaveDelay: number;
@@ -236,6 +239,7 @@ const KEY_ZOOM_LEVEL = "zoomLevel";
 const KEY_AGENT_NOTIFICATIONS = "agentNotifications";
 const KEY_DEFAULT_WORKSPACE_ENV = "defaultWorkspaceEnv";
 const KEY_SIDEBAR_POSITION = "sidebarPosition";
+const KEY_TERMINAL_LINK_URL_TARGET = "terminalLinkUrlTarget";
 const KEY_SHORTCUTS = "shortcuts";
 const KEY_EDITOR_AUTO_SAVE = "editorAutoSave";
 const KEY_EDITOR_AUTO_SAVE_DELAY = "editorAutoSaveDelay";
@@ -315,6 +319,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   agentNotifications: true,
   defaultWorkspaceEnv: "local",
   sidebarPosition: "left",
+  terminalLinkUrlTarget: "ask",
   shortcuts: {} as Record<ShortcutId, KeyBinding[]>,
   editorAutoSave: false,
   editorAutoSaveDelay: 1000,
@@ -482,6 +487,9 @@ export async function loadPreferences(): Promise<Preferences> {
     sidebarPosition:
       get<SidebarPosition>(KEY_SIDEBAR_POSITION) ??
       DEFAULT_PREFERENCES.sidebarPosition,
+    terminalLinkUrlTarget:
+      get<TerminalLinkUrlTarget>(KEY_TERMINAL_LINK_URL_TARGET) ??
+      DEFAULT_PREFERENCES.terminalLinkUrlTarget,
     shortcuts:
       get<Record<ShortcutId, KeyBinding[]>>(KEY_SHORTCUTS) ??
       DEFAULT_PREFERENCES.shortcuts,
@@ -814,9 +822,7 @@ export async function setScmRepositoryScanMaxDepth(
   await writePref(KEY_SCM_REPO_SCAN_MAX_DEPTH, clampScanMaxDepth(value));
 }
 
-export async function setScmHiddenRepositories(
-  value: string[],
-): Promise<void> {
+export async function setScmHiddenRepositories(value: string[]): Promise<void> {
   await writePref(KEY_SCM_HIDDEN_REPOS, sanitizeHiddenRepos(value));
 }
 
@@ -828,8 +834,16 @@ export async function setDefaultWorkspaceEnv(value: string): Promise<void> {
   await writePref(KEY_DEFAULT_WORKSPACE_ENV, value);
 }
 
-export async function setSidebarPosition(value: SidebarPosition): Promise<void> {
+export async function setSidebarPosition(
+  value: SidebarPosition,
+): Promise<void> {
   await writePref(KEY_SIDEBAR_POSITION, value);
+}
+
+export async function setTerminalLinkUrlTarget(
+  value: TerminalLinkUrlTarget,
+): Promise<void> {
+  await writePref(KEY_TERMINAL_LINK_URL_TARGET, value);
 }
 
 export async function setShortcuts(
@@ -896,6 +910,7 @@ export async function onPreferencesChange(
     [KEY_AGENT_NOTIFICATIONS]: "agentNotifications",
     [KEY_DEFAULT_WORKSPACE_ENV]: "defaultWorkspaceEnv",
     [KEY_SIDEBAR_POSITION]: "sidebarPosition",
+    [KEY_TERMINAL_LINK_URL_TARGET]: "terminalLinkUrlTarget",
     [KEY_SHORTCUTS]: "shortcuts",
     [KEY_EDITOR_AUTO_SAVE]: "editorAutoSave",
     [KEY_EDITOR_AUTO_SAVE_DELAY]: "editorAutoSaveDelay",

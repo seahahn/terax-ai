@@ -413,6 +413,9 @@ configureRendererPool({
   isLeafVisible(leafId) {
     return sessions.get(leafId)?.visibleNow ?? false;
   },
+  getLeafCwd(leafId) {
+    return sessions.get(leafId)?.lastCwd ?? undefined;
+  },
   storeSnapshot(leafId, out) {
     const s = sessions.get(leafId);
     if (!s) return;
